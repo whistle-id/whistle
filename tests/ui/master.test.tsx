@@ -8,7 +8,7 @@ const auth = vi.hoisted(() => ({ value: { role: 'ADMIN' } }))
 vi.mock('../../src/hooks/useAuth', () => ({ useAuth: () => auth.value }))
 const svc = vi.hoisted(() => ({
   listProducts: vi.fn(), listCategories: vi.fn(), createProduct: vi.fn(), updateProduct: vi.fn(),
-  setProductActive: vi.fn(), deleteProduct: vi.fn(),
+  setProductActive: vi.fn(), deleteProduct: vi.fn(), bulkUpdateProducts: vi.fn(),
 }))
 vi.mock('../../src/services/products', async (orig) => ({ ...(await orig<typeof import('../../src/services/products')>()), ...svc }))
 
@@ -86,7 +86,7 @@ describe('Master Barang', () => {
     const dlg = await screen.findByRole('dialog', { name: 'Tambah barang' })
     await user.click(within(dlg).getByRole('button', { name: 'Simpan' }))
     expect(within(dlg).getByRole('alert').textContent).toBe('SKU wajib diisi')
-    await user.type(within(dlg).getByLabelText(/SKU/), '  NEW-1 ')
+    await user.type(within(dlg).getByLabelText(/SKU \*/), '  NEW-1 ')
     await user.click(within(dlg).getByRole('button', { name: 'Simpan' }))
     expect(within(dlg).getByRole('alert').textContent).toBe('Nama barang wajib diisi')
     await user.type(within(dlg).getByLabelText(/Nama barang/), 'Kopi')
@@ -106,13 +106,39 @@ describe('Master Barang', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('centang "Gunakan nomor SKU sebagai barcode": barcode tersimpan sama dengan SKU (dipangkas)', async () => {
+    svc.createProduct.mockResolvedValue(undefined)
+    renderUI(<MasterBarang />)
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name: /Tambah Barang/ }))
+    const dlg = await screen.findByRole('dialog', { name: 'Tambah barang' })
+    await user.type(within(dlg).getByLabelText(/SKU \*/), ' KOP-01 ')
+    await user.type(within(dlg).getByLabelText(/Nama barang/), 'Kopi')
+    await user.click(within(dlg).getByLabelText('Gunakan nomor SKU sebagai barcode'))
+    const bc = within(dlg).getByLabelText('Barcode') as HTMLInputElement
+    expect(bc.disabled).toBe(true)
+    expect(bc.value).toBe(' KOP-01 ')
+    await user.click(within(dlg).getByRole('button', { name: 'Simpan' }))
+    await screen.findByText('Barang ditambahkan')
+    expect(svc.createProduct).toHaveBeenCalledWith(expect.objectContaining({ sku: 'KOP-01', barcode: 'KOP-01' }))
+  })
+
+  it('edit barang yang barcode-nya sama dengan SKU: centang sudah aktif', async () => {
+    svc.listProducts.mockResolvedValue({ rows: [prod({ barcode: 'SKU-001' })], total: 1 })
+    renderUI(<MasterBarang />)
+    await screen.findByText('Air Mineral 600ml')
+    await userEvent.setup().click(screen.getByRole('button', { name: 'Edit' }))
+    const dlg = await screen.findByRole('dialog', { name: 'Edit barang' })
+    expect((within(dlg).getByLabelText('Gunakan nomor SKU sebagai barcode') as HTMLInputElement).checked).toBe(true)
+  })
+
   it('SKU/barcode ganda ditolak server: pesan tampil dan formulir tetap terbuka', async () => {
     svc.createProduct.mockRejectedValue(new Error('SKU sudah dipakai barang lain'))
     renderUI(<MasterBarang />)
     const user = userEvent.setup()
     await user.click(await screen.findByRole('button', { name: /Tambah Barang/ }))
     const dlg = await screen.findByRole('dialog')
-    await user.type(within(dlg).getByLabelText(/SKU/), 'SKU-001')
+    await user.type(within(dlg).getByLabelText(/SKU \*/), 'SKU-001')
     await user.type(within(dlg).getByLabelText(/Nama barang/), 'Dobel')
     await user.click(within(dlg).getByRole('button', { name: 'Simpan' }))
     expect(await screen.findByText('SKU sudah dipakai barang lain')).toBeTruthy()
@@ -126,7 +152,7 @@ describe('Master Barang', () => {
     await screen.findByText('SKU-001')
     await user.click(screen.getAllByRole('button', { name: 'Edit' })[0])
     const dlg = await screen.findByRole('dialog', { name: 'Edit barang' })
-    expect((within(dlg).getByLabelText(/SKU/) as HTMLInputElement).value).toBe('SKU-001')
+    expect((within(dlg).getByLabelText(/SKU \*/) as HTMLInputElement).value).toBe('SKU-001')
     expect((within(dlg).getByLabelText('Minimum stok') as HTMLInputElement).value).toBe('12')
     const name = within(dlg).getByLabelText(/Nama barang/)
     await user.clear(name)
@@ -165,5 +191,56 @@ describe('Master Barang', () => {
     await userEvent.setup().click(screen.getAllByRole('button', { name: 'Hapus' })[0])
     expect(await screen.findByText('Barang sudah punya histori transaksi')).toBeTruthy()
     expect(screen.queryByText(/dihapus$/)).toBeNull()
+  })
+
+  it('edit massal: pilih barang, panel muncul, isian kosong tidak dikirim, konfirmasi lalu terapkan', async () => {
+    svc.bulkUpdateProducts.mockResolvedValue({ rows: 2, barcode_filled: 1 })
+    renderUI(<MasterBarang />)
+    const user = userEvent.setup()
+    await screen.findByText('SKU-001')
+    expect(screen.queryByRole('region', { name: 'Edit massal' })).toBeNull()
+    await user.click(screen.getByLabelText('Pilih semua di halaman ini'))
+    const bar = await screen.findByRole('region', { name: 'Edit massal' })
+    expect(within(bar).getByText('2 barang dipilih')).toBeTruthy()
+
+    await user.click(within(bar).getByRole('button', { name: /Terapkan/ }))
+    expect(within(bar).getByRole('alert').textContent).toMatch(/minimal satu kolom/)
+    expect(svc.bulkUpdateProducts).not.toHaveBeenCalled()
+
+    await user.type(within(bar).getByLabelText('Kategori baru'), ' Snack ')
+    await user.selectOptions(within(bar).getByLabelText('Status'), 'inactive')
+    await user.click(within(bar).getByLabelText(/Isi barcode dengan nomor SKU/))
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    await user.click(within(bar).getByRole('button', { name: /Terapkan/ }))
+    expect(svc.bulkUpdateProducts).not.toHaveBeenCalled() // dibatalkan di konfirmasi
+    confirm.mockReturnValue(true)
+    await user.click(within(bar).getByRole('button', { name: /Terapkan/ }))
+    expect(svc.bulkUpdateProducts).toHaveBeenCalledWith(['p1', 'p2'], { category: 'Snack', is_active: false, barcode_from_sku: true })
+    expect(await screen.findByText('2 barang diperbarui, 1 barcode diisi dari SKU')).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Edit massal' })).toBeNull() // pilihan dibersihkan
+    confirm.mockRestore()
+  })
+
+  it('edit massal gagal (mis. barcode bentrok): pesan galat tampil dan pilihan tetap', async () => {
+    svc.bulkUpdateProducts.mockRejectedValue(new Error('Barcode sudah dipakai barang lain'))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    renderUI(<MasterBarang />)
+    const user = userEvent.setup()
+    await screen.findByText('SKU-001')
+    await user.click(screen.getByLabelText('Pilih SKU-001'))
+    const bar = await screen.findByRole('region', { name: 'Edit massal' })
+    await user.type(within(bar).getByLabelText('Satuan baru'), 'BOX')
+    await user.click(within(bar).getByRole('button', { name: /Terapkan/ }))
+    expect(await screen.findByText('Barcode sudah dipakai barang lain')).toBeTruthy()
+    expect(screen.getByRole('region', { name: 'Edit massal' })).toBeTruthy()
+    expect(svc.bulkUpdateProducts).toHaveBeenCalledWith(['p1'], { unit: 'BOX' })
+  })
+
+  it('VIEWER/WAREHOUSE: tidak ada kotak pilih maupun edit massal', async () => {
+    auth.value = { role: 'WAREHOUSE' }
+    renderUI(<MasterBarang />)
+    await screen.findByText('SKU-001')
+    expect(screen.queryByLabelText('Pilih semua di halaman ini')).toBeNull()
+    expect(screen.queryByLabelText('Pilih SKU-001')).toBeNull()
   })
 })

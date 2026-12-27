@@ -15,7 +15,7 @@ Aplikasi inventori gudang hybrid cloud-local berbentuk PWA (Android dan desktop)
 | Area | Isi |
 |---|---|
 | Multi-user | Login Supabase Auth; role ADMIN, WAREHOUSE, VIEWER; RLS di semua tabel; pengguna nonaktif ditolak |
-| Master barang | CRUD, pencarian, filter, import/export Excel (SheetJS), stok awal (OPENING) |
+| Master barang | CRUD, pencarian (ketik, scan, atau foto), filter, edit massal, cetak label QR + Code 128, import/export Excel (SheetJS), stok awal (OPENING) |
 | Pembukuan | Barang Masuk, Barang Keluar, adjustment, reversal; Moving Average dan HPP dihitung di PostgreSQL |
 | Scanner | Kamera (ZXing): EAN-13, EAN-8, UPC-A, UPC-E, Code 128, Code 39, QR; input manual SKU |
 | Offline | Cache barang dan saldo, antrean transaksi, sinkronisasi idempoten, penanganan konflik |
@@ -55,13 +55,14 @@ npm run dev
 
 ### 1. Database Supabase
 
-Jalankan lima migration **berurutan** di `supabase/migrations/` (SQL Editor atau `npx supabase db push`):
+Jalankan enam migration **berurutan** di `supabase/migrations/` (SQL Editor atau `npx supabase db push`):
 
 1. `20261118000001_init_schema.sql` — skema, RLS, trigger audit
 2. `20261118000002_product_import.sql` — import master dan stok awal
 3. `20261118000003_inventory_engine.sql` — mesin Moving Average, posting, reversal, rekonsiliasi
 4. `20261118000004_reports.sql` — kartu stok, laporan, dashboard
 5. `20261118000005_backup_restore_audit.sql` — backup, restore, integritas, audit
+6. `20261118000006_bulk_update_products.sql` — edit massal master barang (khusus ADMIN)
 
 Jika SQL Editor memperingatkan "Potential issues detected" pada migration 5, pilih opsi yang mengaktifkan RLS.
 

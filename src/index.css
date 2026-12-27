@@ -1,1 +1,9 @@
 ﻿@import "tailwindcss";
+
+/* Cetak label: hanya area .print-only (dirender di luar #root) yang tercetak */
+.print-only { display: none; }
+@media print {
+  #root { display: none !important; }
+  .print-only { display: block !important; }
+  @page { margin: 8mm; }
+}

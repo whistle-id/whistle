@@ -115,3 +115,26 @@ export async function importProducts(rows: ImportPayloadRow[], mode: ImportMode)
   if (error) throw new Error(friendlyError(error))
   return data as ImportResult
 }
+
+/** Perubahan massal master barang. Hanya kunci yang ada yang diubah; teks kosong mengosongkan kolom. */
+export interface BulkChanges {
+  category?: string
+  brand?: string
+  location?: string
+  unit?: string
+  is_active?: boolean
+  /** Isi barcode dengan SKU, hanya untuk barang yang barcode-nya masih kosong */
+  barcode_from_sku?: boolean
+}
+
+export interface BulkResult {
+  rows: number
+  barcode_filled: number
+}
+
+/** Atomik lewat fungsi database: satu barang gagal = semua batal. */
+export async function bulkUpdateProducts(ids: string[], changes: BulkChanges): Promise<BulkResult> {
+  const { data, error } = await client().rpc('bulk_update_products', { p_ids: ids, p_changes: changes })
+  if (error) throw new Error(friendlyError(error))
+  return data as BulkResult
+}
