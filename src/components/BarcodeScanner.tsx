@@ -3,6 +3,7 @@ import { BrowserCodeReader, BrowserMultiFormatReader } from '@zxing/browser'
 import type { IScannerControls } from '@zxing/browser'
 import { describeCameraError, type CameraError } from '../utils/scanLogic'
 import { buildScanHints, formatName, rearCameraConstraints } from '../utils/scanner'
+import { decodeImageFile } from '../utils/scanImage'
 import '../utils/scannerSetup' // memperbaiki pembaca UPC-E bawaan ZXing yang rusak
 
 interface Props {
@@ -51,6 +52,9 @@ export default function BarcodeScanner({ onDetected, autoStart = false, onCamera
   const [deviceId, setDeviceId] = useState<string>('')
   const [torchSupported, setTorchSupported] = useState(false)
   const [torchOn, setTorchOn] = useState(false)
+  const [imgBusy, setImgBusy] = useState(false)
+  const [imgError, setImgError] = useState<string | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
 
   const stop = useCallback(() => {
     controlsRef.current?.stop()
@@ -148,6 +152,23 @@ export default function BarcodeScanner({ onDetected, autoStart = false, onCamera
     }
   }
 
+  async function onPickFile(file: File | undefined) {
+    if (!file) return
+    setImgBusy(true)
+    setImgError(null)
+    try {
+      const r = await decodeImageFile(file)
+      navigator.vibrate?.(60)
+      beep()
+      onDetectedRef.current(r.text, r.format)
+    } catch (e) {
+      setImgError((e as Error).message)
+    } finally {
+      setImgBusy(false)
+      if (fileRef.current) fileRef.current.value = '' // boleh memilih berkas yang sama lagi
+    }
+  }
+
   const btn = 'rounded-md px-4 py-2.5 text-sm font-semibold disabled:opacity-50'
   return (
     <div className="space-y-2">
@@ -168,6 +189,11 @@ export default function BarcodeScanner({ onDetected, autoStart = false, onCamera
           {error.message}
         </p>
       )}
+      {imgError && (
+        <p role="alert" className="rounded bg-red-100 p-3 text-sm text-red-800">
+          {imgError}
+        </p>
+      )}
 
       <div className="flex flex-wrap items-center gap-2">
         {state === 'scanning' ? (
@@ -184,6 +210,10 @@ export default function BarcodeScanner({ onDetected, autoStart = false, onCamera
             {torchOn ? 'Matikan Senter' : 'Nyalakan Senter'}
           </button>
         )}
+        <input ref={fileRef} type="file" accept="image/*" className="hidden" aria-label="Pilih gambar barcode atau QR" onChange={(e) => void onPickFile(e.target.files?.[0])} />
+        <button type="button" className={`${btn} border border-slate-300 bg-white`} disabled={imgBusy} onClick={() => fileRef.current?.click()}>
+          {imgBusy ? 'Membaca gambar…' : 'Scan dari Foto'}
+        </button>
         {devices.length > 1 && (
           <select
             className="rounded-md border border-slate-300 px-2 py-2 text-sm"

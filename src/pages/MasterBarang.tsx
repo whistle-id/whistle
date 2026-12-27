@@ -2,14 +2,19 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { useAuth } from '../hooks/useAuth'
 import { useToast } from '../components/Toast'
 import {
+  bulkUpdateProducts,
   createProduct,
   deleteProduct,
   listCategories,
   listProducts,
   setProductActive,
   updateProduct,
+  type BulkChanges,
   type StatusFilter,
 } from '../services/products'
+import BulkEditBar from '../components/BulkEditBar'
+import LabelModal from '../components/LabelModal'
+import ScanSearchModal from '../components/ScanSearchModal'
 import type { Product, ProductInput } from '../types'
 
 const PAGE_SIZE = 20
@@ -43,6 +48,10 @@ export default function MasterBarang() {
   const [categories, setCategories] = useState<string[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [bulkBusy, setBulkBusy] = useState(false)
+  const [scanOpen, setScanOpen] = useState(false)
+  const [labelFor, setLabelFor] = useState<Product[] | null>(null)
   const [editing, setEditing] = useState<{ id: string | null; data: ProductInput } | null>(null)
 
   const reload = useCallback(async () => {
@@ -75,6 +84,42 @@ export default function MasterBarang() {
     }
   }
 
+  const allOnPage = rows.length > 0 && rows.every((r) => selected.has(r.id))
+  function toggleOne(id: string) {
+    setSelected((s) => {
+      const n = new Set(s)
+      if (n.has(id)) n.delete(id)
+      else n.add(id)
+      return n
+    })
+  }
+  function togglePage() {
+    setSelected((s) => {
+      const n = new Set(s)
+      for (const r of rows) {
+        if (allOnPage) n.delete(r.id)
+        else n.add(r.id)
+      }
+      return n
+    })
+  }
+
+  async function applyBulk(changes: BulkChanges) {
+    const n = selected.size
+    if (!window.confirm(`Terapkan perubahan ke ${n} barang? Perubahan tersimpan sekaligus dan tercatat di audit trail.`)) return
+    setBulkBusy(true)
+    try {
+      const res = await bulkUpdateProducts([...selected], changes)
+      toast('success', `${res.rows} barang diperbarui${changes.barcode_from_sku ? `, ${res.barcode_filled} barcode diisi dari SKU` : ''}`)
+      setSelected(new Set())
+      void reload()
+    } catch (e) {
+      toast('error', (e as Error).message)
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
   async function remove(p: Product) {
     if (!window.confirm(`Hapus ${p.sku} (${p.product_name})? Barang yang punya histori tidak dapat dihapus.`)) return
     try {
@@ -90,12 +135,20 @@ export default function MasterBarang() {
     <section className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-lg font-semibold">Master Barang</h2>
-        {canEdit && (
-          <button onClick={() => setEditing({ id: null, data: { ...EMPTY } })}
-            className="rounded-md bg-[#0b1f4d] px-4 py-2 text-sm font-semibold text-white">
-            + Tambah Barang
+        <div className="flex flex-wrap gap-2">
+          <button onClick={() => setScanOpen(true)} className="rounded-md border border-[#0b1f4d] px-4 py-2 text-sm font-semibold text-[#0b1f4d]">
+            Scan Barcode / QR
           </button>
-        )}
+          <button onClick={() => setLabelFor(rows)} disabled={rows.length === 0} className="rounded-md border border-[#0b1f4d] px-4 py-2 text-sm font-semibold text-[#0b1f4d] disabled:opacity-40">
+            Cetak Label Halaman Ini
+          </button>
+          {canEdit && (
+            <button onClick={() => setEditing({ id: null, data: { ...EMPTY } })}
+              className="rounded-md bg-[#0b1f4d] px-4 py-2 text-sm font-semibold text-white">
+              + Tambah Barang
+            </button>
+          )}
+        </div>
       </div>
 
       <div className="grid gap-2 rounded-lg bg-white p-3 shadow-sm sm:grid-cols-3">
@@ -114,19 +167,25 @@ export default function MasterBarang() {
 
       {error && <p role="alert" className="rounded bg-red-100 p-3 text-sm text-red-800">{error}</p>}
 
+      {canEdit && selected.size > 0 && (
+        <BulkEditBar count={selected.size} categories={categories} busy={bulkBusy} onApply={(c) => void applyBulk(c)} onClear={() => setSelected(new Set())} />
+      )}
+
       <div className="overflow-x-auto rounded-lg bg-white shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="bg-slate-50 text-xs uppercase text-slate-500">
             <tr>
+              {canEdit && <th className="px-3 py-2"><input type="checkbox" aria-label="Pilih semua di halaman ini" checked={allOnPage} onChange={togglePage} /></th>}
               <th className="px-3 py-2">SKU</th><th className="px-3 py-2">Barcode</th><th className="px-3 py-2">Nama</th>
               <th className="px-3 py-2">Kategori</th><th className="px-3 py-2">Merek</th><th className="px-3 py-2">Satuan</th>
-              <th className="px-3 py-2">Lokasi</th><th className="px-3 py-2 text-right">Min. Stok</th><th className="px-3 py-2">Status</th>
+              <th className="px-3 py-2">Lokasi</th><th className="px-3 py-2 text-right">Min. Stok</th><th className="px-3 py-2">Status</th><th className="px-3 py-2">Label</th>
               {canEdit && <th className="px-3 py-2">Aksi</th>}
             </tr>
           </thead>
           <tbody>
             {rows.map((p) => (
               <tr key={p.id} className="border-t border-slate-100">
+                {canEdit && <td className="px-3 py-2"><input type="checkbox" aria-label={`Pilih ${p.sku}`} checked={selected.has(p.id)} onChange={() => toggleOne(p.id)} /></td>}
                 <td className="px-3 py-2 font-mono">{p.sku}</td>
                 <td className="px-3 py-2 font-mono">{p.barcode ?? '-'}</td>
                 <td className="px-3 py-2">{p.product_name}</td>
@@ -140,6 +199,7 @@ export default function MasterBarang() {
                     {p.is_active ? 'Aktif' : 'Nonaktif'}
                   </span>
                 </td>
+                <td className="px-3 py-2"><button className="text-sky-700 underline" onClick={() => setLabelFor([p])}>Label QR</button></td>
                 {canEdit && (
                   <td className="whitespace-nowrap px-3 py-2">
                     <button className="mr-2 text-sky-700 underline" onClick={() => setEditing({ id: p.id, data: { sku: p.sku, barcode: p.barcode, product_name: p.product_name, category: p.category, brand: p.brand, unit: p.unit, location: p.location, minimum_stock: Number(p.minimum_stock), is_active: p.is_active } })}>Edit</button>
@@ -150,7 +210,7 @@ export default function MasterBarang() {
               </tr>
             ))}
             {!loading && rows.length === 0 && (
-              <tr><td colSpan={canEdit ? 10 : 9} className="px-3 py-8 text-center text-slate-500">Tidak ada barang yang cocok.</td></tr>
+              <tr><td colSpan={canEdit ? 12 : 10} className="px-3 py-8 text-center text-slate-500">Tidak ada barang yang cocok.</td></tr>
             )}
           </tbody>
         </table>
@@ -164,6 +224,11 @@ export default function MasterBarang() {
           <button disabled={page >= pages} onClick={() => setPage((p) => p + 1)} className="rounded border border-slate-300 bg-white px-3 py-1.5 disabled:opacity-40">Berikutnya</button>
         </div>
       </div>
+
+      {scanOpen && (
+        <ScanSearchModal onClose={() => setScanOpen(false)} onResult={(code) => { setSearch(code); setScanOpen(false); toast('success', `Hasil scan: ${code}`) }} />
+      )}
+      {labelFor && <LabelModal products={labelFor} onClose={() => setLabelFor(null)} />}
 
       {editing && (
         <ProductForm
@@ -196,6 +261,7 @@ function ProductForm({ initial, isNew, categories, onCancel, onSave }: {
   onSave: (data: ProductInput) => Promise<void>
 }) {
   const [f, setF] = useState({ ...initial, minimum_stock: String(initial.minimum_stock) })
+  const [sameAsSku, setSameAsSku] = useState(Boolean(initial.sku) && initial.barcode === initial.sku)
   const [err, setErr] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const set = (k: keyof typeof f, v: string | boolean) => setF((x) => ({ ...x, [k]: v }))
@@ -211,7 +277,7 @@ function ProductForm({ initial, isNew, categories, onCancel, onSave }: {
     setErr(null)
     setBusy(true)
     await onSave({
-      sku: f.sku.trim(), barcode: blank(f.barcode), product_name: f.product_name.trim(),
+      sku: f.sku.trim(), barcode: sameAsSku ? f.sku.trim() : blank(f.barcode), product_name: f.product_name.trim(),
       category: blank(f.category), brand: blank(f.brand), unit: f.unit.trim(), location: blank(f.location),
       minimum_stock: min, is_active: f.is_active,
     })
@@ -225,7 +291,12 @@ function ProductForm({ initial, isNew, categories, onCancel, onSave }: {
         <h3 className="mb-3 text-lg font-semibold">{isNew ? 'Tambah Barang' : 'Edit Barang'}</h3>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className="text-sm">SKU *<input className={input} value={f.sku} onChange={(e) => set('sku', e.target.value)} /></label>
-          <label className="text-sm">Barcode<input className={input} value={f.barcode ?? ''} onChange={(e) => set('barcode', e.target.value)} /></label>
+          <div className="text-sm">
+            <label>Barcode<input className={input} disabled={sameAsSku} value={sameAsSku ? f.sku : f.barcode ?? ''} onChange={(e) => set('barcode', e.target.value)} /></label>
+            <label className="mt-1 flex items-center gap-2 text-xs text-slate-600">
+              <input type="checkbox" checked={sameAsSku} onChange={(e) => setSameAsSku(e.target.checked)} /> Gunakan nomor SKU sebagai barcode
+            </label>
+          </div>
           <label className="text-sm sm:col-span-2">Nama barang *<input className={input} value={f.product_name} onChange={(e) => set('product_name', e.target.value)} /></label>
           <label className="text-sm">Kategori<input list="kategori-list" className={input} value={f.category ?? ''} onChange={(e) => set('category', e.target.value)} /></label>
           <datalist id="kategori-list">{categories.map((c) => <option key={c} value={c} />)}</datalist>
